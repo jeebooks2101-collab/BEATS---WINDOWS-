@@ -1,6 +1,6 @@
 # Beats — Windows 11 Tauri 2 Project Tracker
 
-Last updated: Pre-push verification done (`3be41c3` confirmed, workflow checked, no GitHub remote here — **Windows build NOT verified until GitHub Actions passes**)
+Last updated: Fixed cross-platform `package-lock.json` after GitHub Actions Run #1 failed on `Type check` (**Windows build NOT verified until next Actions run passes**)
 
 ## Phase Order (Updated)
 1. **Phase 1 — Hygiene, npm lockfile, pure helpers, bug fixes** *(Done)*
@@ -35,11 +35,12 @@ Last updated: Pre-push verification done (`3be41c3` confirmed, workflow checked,
   - `npm run lint` (`tsc --noEmit`): **pass** (0 errors)
   - `npm run build` (`vite build`): **pass** (`646ms`; `dist/index.html` 1.05 kB, `dist/assets/index-CnvAuk6p.css` 55.75 kB, `dist/assets/index-CU2zKDOI.js` 664.16 kB)
   - Python `yaml` module not installed locally, so YAML syntax could not be auto-parsed in this container — will be validated by GitHub Actions on push.
-  - Phase 2 pre-push check (all commits through `3be41c3` present):
-    - `git log`: `c0d07c6`, `4fc9afe`, `d8347df`, `3be41c3` confirmed on `main`.
-    - `git remote -v`: empty (no remote / no GitHub push access from this container; repo URL placeholder not filled).
-    - Existing `.github/workflows/windows-release.yml` audited: spaces only (zero tabs), `windows-latest`, `push` (`main` + path filters) and `workflow_dispatch`, `npm ci`, `npm test`, `npm run lint`, `npx tauri build --bundles nsis` (which triggers `beforeBuildCommand: "npm run build"`), and `upload-artifact@v4` uploading `Beats-Windows-Installer` (`src-tauri/target/release/bundle/nsis/*.exe`, `if-no-files-found: error`).
-    - Kept existing workflow for the first run as requested (user's `v7` / Node 24 / `timeout-minutes: 45` / `permissions: contents: read` version saved as fallback if the first run fails; web check confirmed `v7` is the latest major version for `actions/checkout`, `actions/setup-node`, and `actions/upload-artifact`).
+  - GitHub Actions Run #1 (`windows-latest`, `build-windows`, failed at 46s):
+    - Passed: `Checkout repository`, `Setup Node.js`, `Setup Rust stable toolchain`, `Cache Rust build artifacts`, `Install npm dependencies` (`npm ci`), `Run unit tests` (`npm test`).
+    - Failed: `Type check` (`npm run lint` → `tsc --noEmit`) with `Unable to resolve @typescript/typescript-win32-x64`.
+    - Root cause: Original `package-lock.json` was generated against a Linux `node_modules/` pre-populated by `bun`, omitting 4 Windows x64 optional native binaries (`@typescript/typescript-win32-x64`, `@tailwindcss/oxide-win32-x64-msvc`, `lightningcss-win32-x64-msvc`, `@rolldown/binding-win32-x64-msvc`).
+    - Fix: Regenerated `package-lock.json` cleanly from `package.json` alone in an empty temp dir (`0` version diffs, `106 -> 161` lockfile entries; all `win32-x64` and `linux-x64` optional deps now have `resolved` + `integrity`).
+    - Verified locally after fix: `npm ci --dry-run --os=win32 --cpu=x64` lists all 6 `win32-x64` binaries; `npm test` `27/27` pass (`473ms`); `npm run lint` pass; `npm run build` pass (`708ms`).
 
 ## Project Folder Structure
 ```text
@@ -106,18 +107,17 @@ src/components/WavySeekBar.tsx         — Animated wavy seek bar used in Wavy C
 - `src-tauri/src/lib.rs` — Minimal `tauri::Builder::default().run(...)`.
 - `src-tauri/icons/{32x32.png,128x128.png,128x128@2x.png,beats-dark.ico}` — Generated from `public/assets/beats-dark.png`.
 - `.github/workflows/windows-release.yml` — GitHub Actions workflow on `windows-latest` using `npm ci`, `npm test`, `npm run lint`, `npx tauri build --bundles nsis`, uploading `Beats-Windows-Installer`.
-- `PROJECT.md` — Updated with new phase order, Phase 2 status, and pre-push GitHub Actions audit.
+- `package-lock.json` — Regenerated cleanly from `package.json` alone so all `win32-x64` optional native binaries (`@typescript/typescript-win32-x64`, `@tailwindcss/oxide-win32-x64-msvc`, `lightningcss-win32-x64-msvc`, `@rolldown/binding-win32-x64-msvc`) are included for Windows `npm ci`.
+- `PROJECT.md` — Recorded Actions Run #1 failure, root cause, and `package-lock.json` fix.
 
 ## Done
 - Phase 1 committed (`0077657` baseline through `8386015`).
 - Phase 2 minimal Tauri 2 shell and GitHub Actions workflow added locally with zero UI changes.
-- Verified Phase 2 commits up to `3be41c3` exist on `main`.
-- Verified existing `.github/workflows/windows-release.yml` (zero tabs, spaces only, all required steps/triggers present) and left it unchanged for the first run.
-- Confirmed local `node -v` (`v22.24.0`) matches `node-version: 22` in the workflow, and confirmed `v7` exists for `actions/checkout`, `actions/setup-node`, and `actions/upload-artifact` if we need the fallback YAML.
+- Fixed `package-lock.json` missing Windows x64 optional binaries (`0` version diffs; `27/27` tests, `tsc --noEmit`, `vite build`, and `npm ci --dry-run --os=win32 --cpu=x64` pass).
 
 ## Pending
-- **Push `main` to GitHub (via AI Studio GitHub button or GitHub Desktop)** and run **Actions → Build Windows Installer**.
-- Inspect the Actions run log; if it fails, fix or swap in the fallback `v7` workflow until the build passes.
+- **Push updated `package-lock.json` to GitHub** and re-run **Actions → Build Windows Installer** (first time `Build Windows NSIS installer` will execute).
+- Inspect the Actions run log; if the Rust/NSIS step fails or hits the 25-minute timeout, fix or swap in the fallback `v7` / `timeout-minutes: 45` workflow.
 - Only after a green GitHub Actions run, confirm download of `Beats-Windows-Installer` and test the `.exe` on Windows 11.
 - Phase 3: Custom title bar (Snap Layouts `WM_NCHITTEST` `HTMAXBUTTON` or native fallback), browser lockdown, strict Tauri 2 CSP.
 - Phase 4: `%APPDATA%` atomic storage (`state.json`/`state.bak.json`), missing-drive warning + retry, real `.lrc`/`.bak` disk writes, background incremental scan, `256px`/`1024px` disk cover cache.
@@ -126,20 +126,16 @@ src/components/WavySeekBar.tsx         — Animated wavy seek bar used in Wavy C
 - Phase 7: Final offline installer (embedded offline WebView2 installer, NSIS ProgID hook, dynamic dark/light window icon swap).
 
 ## Known Bugs / Risks
-- **Blocked (needs user action)**: No GitHub remote or push access exists in this container, and the repo URL placeholder was not replaced — I cannot push or read your GitHub Actions logs directly.
-- **Unverified**: Rust compilation (`Cargo.toml` / `src-tauri/`) and `.github/workflows/windows-release.yml` have NOT run on Windows yet — no `Cargo.lock` exists until the first Cargo build on GitHub Actions.
-- **Unverified**: YAML syntax of `.github/workflows/windows-release.yml` was checked for tabs/indentation visually only (no `yaml` parser installed in container).
+- **Blocked (needs user action)**: No GitHub remote or push access exists in this container — I cannot push or read your GitHub Actions logs directly.
+- **Unverified**: `npx tauri build --bundles nsis` (Rust compilation) has NOT run yet because Run #1 stopped at `Type check`. No `Cargo.lock` exists until the first Cargo build passes on GitHub Actions.
 - **Watch out for `bun.lock`**: AI Studio's environment periodically regenerates an untracked `bun.lock`. Do NOT commit `bun.lock` to GitHub (`npm` + `package-lock.json` is the locked package manager).
-- Existing workflow uses `timeout-minutes: 25` and `actions/*@v4`; if the first Rust compile times out or any action warns/fails, switch to the user's `v7` / Node 24 / `timeout-minutes: 45` / `permissions: contents: read` workflow.
-- Existing workflow has a `paths:` filter on `push`, so a commit touching only `PROJECT.md` will NOT auto-run — use **Run workflow** manually for docs-only pushes.
+- Existing workflow uses `timeout-minutes: 25` and `actions/*@v4` (1 warning in Run #1, likely Node 20 deprecation on v4 actions); if the first cold Rust compile times out or any action fails, switch to the user's `v7` / Node 24 / `timeout-minutes: 45` / `permissions: contents: read` workflow.
 - Existing frontend risks kept intentionally out of Phase 2 scope: `localStorage` fallback until Phase 4, inline base64 covers until Phase 4, 75-tap Liquid Glass blur until Phase 6, `csp: null` until Phase 3.
 
-## User Test Steps (Right Now — GitHub Push & First Windows Build)
-1. Push `main` (including commit `3be41c3` and this `PROJECT.md` update) to your GitHub repo using either the inline AI Studio **GitHub** button or **GitHub Desktop**. Make sure `bun.lock` is unchecked/not committed.
-2. Open your repo on GitHub → **Actions** tab → **Build Windows Installer**.
-   - On the first push with code/workflow changes it starts automatically; otherwise click **Run workflow → main → Run workflow**.
-3. Wait for the `windows-latest` job (`build-windows`) to finish.
-   - **If it fails**: copy/paste the red step's error log here and I will fix it (or swap in your `v7` YAML if needed).
-   - **If it passes**: open the completed run, scroll to **Artifacts**, and download **`Beats-Windows-Installer`** (unzip it to get the `.exe`).
-4. Run the `.exe` on Windows 11: confirm no admin prompt, custom folder choice works, Start menu/taskbar show `beats-dark.ico`, and Beats opens in a native window.
-5. Share the repo link / Actions result here before starting Phase 3.
+## User Test Steps (Right Now — Push Fix & Run #2)
+1. Push the updated `package-lock.json` (and `PROJECT.md`) to GitHub using the AI Studio **GitHub** button or **GitHub Desktop**. Do not commit `bun.lock`.
+2. Open **Actions → Build Windows Installer** (`package-lock.json` is in the `paths:` filter, so it should auto-start Run #2).
+3. Wait for **`build-windows`** to finish:
+   - **If it fails**: paste the red step's error log here and I will fix it right away.
+   - **If it passes**: scroll to **Artifacts** and download **`Beats-Windows-Installer`** (unzip for the `.exe`).
+4. Run the `.exe` on Windows 11 and report back before starting Phase 3.
