@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+.playwright-cli/
+.aistudio/
+src-tauri/target/
+src-tauri/gen/schemas/

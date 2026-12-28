@@ -33,6 +33,7 @@ import {
   searchLibrary,
 } from './lib/libraryUtils';
 import { findDuplicateStems, matchLyricsForTrack } from './lib/lrc';
+import { detectImageMimeType, PERSISTED_STATE_VERSION } from './lib/persistenceUtils';
 import { Sidebar } from './components/Sidebar';
 import { BottomPlayerBar } from './components/BottomPlayerBar';
 import { VirtualizedSongList } from './components/VirtualizedSongList';
@@ -106,8 +107,18 @@ export default function App() {
     () => initialPersisted?.hasRealMusicFolder ?? false,
   );
 
-  // Start strictly empty — user loads their own music & .lrc folders
-  const [tracks, setTracks] = useState<Track[]>([]);
+  // Hydrate saved user library index when present; otherwise start strictly empty
+  const [tracks, setTracks] = useState<Track[]>(() => {
+    const saved = initialPersisted?.savedLibraryIndex;
+    if (!initialPersisted?.hasRealMusicFolder || !Array.isArray(saved) || saved.length === 0) {
+      return [];
+    }
+    const hydrated: Track[] = saved.map((entry) => ({
+      ...entry,
+      needsReattach: true,
+    }));
+    return mergeCustomLyrics(hydrated, initialPersisted.customLyrics ?? {}, {});
+  });
 
   const [playlists, setPlaylists] = useState<Playlist[]>(
     () => initialPersisted?.playlists ?? [],
@@ -131,12 +142,14 @@ export default function App() {
   // Folder statuses
   const [musicFolder, setMusicFolder] = useState<FolderStatus>({
     name: initialPersisted?.musicFolderName ?? null,
+    path: initialPersisted?.musicFolderPath ?? null,
     lastScannedAt: initialPersisted?.musicFolderLastScanned ?? null,
-    count: 0,
+    count: initialPersisted?.hasRealMusicFolder ? (initialPersisted?.savedLibraryIndex?.length ?? 0) : 0,
     isScanning: false,
     scanProgress: null,
     error: null,
-    isEmpty: true,
+    isEmpty: !(initialPersisted?.hasRealMusicFolder && (initialPersisted?.savedLibraryIndex?.length ?? 0) > 0),
+    availability: initialPersisted?.hasRealMusicFolder ? 'ready' : 'none',
   });
 
   const [lyricsFolder, setLyricsFolder] = useState<FolderStatus>({
@@ -258,7 +271,7 @@ export default function App() {
   useEffect(() => {
     const savedIndex = tracks.map(({ audioUrl: _a, rawLrc: _r, ...rest }) => rest);
     savePersistedState({
-      version: 2,
+      version: PERSISTED_STATE_VERSION,
       settings: {
         ...settings,
         lastTrackId: currentTrackId,
@@ -267,8 +280,10 @@ export default function App() {
       favouriteIds,
       recentIds,
       musicFolderName: musicFolder.name,
+      musicFolderPath: musicFolder.path ?? null,
       musicFolderLastScanned: musicFolder.lastScannedAt,
       lyricsFolderName: lyricsFolder.name,
+      lyricsFolderPath: lyricsFolder.path ?? null,
       lyricsFolderLastScanned: lyricsFolder.lastScannedAt,
       lyricsFileCount: lyricsFolder.count,
       lyricsMatchedCount: lyricsFolder.matchedCount ?? 0,
@@ -318,11 +333,15 @@ export default function App() {
     engineRef.current?.setVolume(settings.volume, settings.muted);
   }, [settings.volume, settings.muted]);
 
+  const tracksRef = useRef<Track[]>(tracks);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+
   useEffect(() => {
     return () => {
-      revokeTrackUrls(tracks);
+      revokeTrackUrls(tracksRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const recordRecent = useCallback((trackId: string) => {
@@ -616,7 +635,7 @@ export default function App() {
       setLyricsFolder((prev) => ({ ...prev, matchedCount: matched }));
       showToast(`Loaded ${merged.length} songs from "${result.folderName}"`);
     },
-    [folderLyricsMap, customLyrics, tracks, showToast],
+    [folderLyricsMap, customLyrics, tracks, settings.shuffle, showToast],
   );
 
   const runLyricsScan = useCallback(
@@ -886,7 +905,7 @@ export default function App() {
         artist: currentTrack.artist,
         album: currentTrack.album,
         artwork: currentTrack.coverArt
-          ? [{ src: currentTrack.coverArt, sizes: '512x512', type: 'image/svg+xml' }]
+          ? [{ src: currentTrack.coverArt, sizes: '512x512', type: detectImageMimeType(currentTrack.coverArt) }]
           : [],
       });
       navigator.mediaSession.setActionHandler('play', () => togglePlay());

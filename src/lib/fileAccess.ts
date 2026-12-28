@@ -12,8 +12,10 @@ import { readAudioTags } from './audioTags';
 import { createGeneratedCoverArt, pickPaletteForSeed } from './coverArt';
 import { getFileExtension, getFileStem, isSupportedAudioFile } from './libraryUtils';
 import { matchLyricsForTrack } from './lrc';
+import { recoverPersistedState } from './persistenceUtils';
 
 const STORAGE_KEY = 'beats_offline_state_v2';
+const STORAGE_BACKUP_KEY = 'beats_offline_state_v2_bak';
 
 export interface MusicScanResult {
   folderName: string;
@@ -44,11 +46,16 @@ export function isTauriEnvironment(): boolean {
 }
 
 /**
- * Load persisted state synchronously so the saved library is visible immediately (< 1s startup).
+ * Load persisted state synchronously with automatic fallback to backup JSON
+ * if the primary entry is corrupted or truncated.
  */
 export function loadPersistedState(): PersistedState | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
+    const backup = window.localStorage.getItem(STORAGE_BACKUP_KEY);
+    const recovered = recoverPersistedState(raw, backup);
+    if (recovered.state) return recovered.state;
+    // Legacy compatibility for v2 objects saved before strict schema validation
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PersistedState;
     if (!parsed || typeof parsed !== 'object' || !parsed.settings) return null;
@@ -60,20 +67,31 @@ export function loadPersistedState(): PersistedState | null {
 
 /**
  * Persist library index, folders, playlists, favourites, theme, volume, and lyrics backups.
- * Strips ephemeral Object URLs and keeps storage compact.
+ * Keeps a backup copy prior to overwriting and strips ephemeral Object URLs.
  */
 export function savePersistedState(state: PersistedState): boolean {
+  const serialize = (payload: PersistedState) => JSON.stringify(payload);
   try {
-    // Strip large inline base64 covers from saved index only if quota is tight
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const previous = window.localStorage.getItem(STORAGE_KEY);
+    const nextRaw = serialize(state);
+    if (previous && previous !== nextRaw) {
+      window.localStorage.setItem(STORAGE_BACKUP_KEY, previous);
+    }
+    window.localStorage.setItem(STORAGE_KEY, nextRaw);
     return true;
   } catch {
     try {
       const compactIndex = state.savedLibraryIndex.map((t) => ({
         ...t,
-        coverArt: t.coverArt.startsWith('data:image/jpeg') || t.coverArt.startsWith('data:image/png') ? '' : t.coverArt,
+        coverArt:
+          t.coverArt.startsWith('data:image/jpeg') || t.coverArt.startsWith('data:image/png')
+            ? ''
+            : t.coverArt,
       }));
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, savedLibraryIndex: compactIndex }));
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        serialize({ ...state, savedLibraryIndex: compactIndex }),
+      );
       return true;
     } catch {
       return false;
@@ -84,6 +102,7 @@ export function savePersistedState(state: PersistedState): boolean {
 export function clearPersistedState(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(STORAGE_BACKUP_KEY);
   } catch {
     // ignore
   }
@@ -197,10 +216,10 @@ export async function scanMusicFileList(
       duration,
       format: ext,
       fileSize: file.size,
+      fileMtimeMs: file.lastModified,
       coverArt,
       accentColor: palette.accent,
       year: tags.year,
-      isSample: false,
       audioUrl: objectUrl,
       lrcFileName: match ? `${match.key}.lrc` : `${stem}.lrc`,
       rawLrc: match?.content,

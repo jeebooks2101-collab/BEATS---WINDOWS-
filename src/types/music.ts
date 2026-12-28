@@ -19,6 +19,8 @@ export type NowPlayingStyle = 'classic' | 'lyrics-only' | 'wavy-card';
 
 export type LyricsFontId = 'default' | 'helvetica' | 'grotesk' | 'rounded' | 'serif' | 'mono';
 
+export type FolderAvailability = 'none' | 'ready' | 'missing' | 'empty' | 'error';
+
 export interface LyricWord {
   time: number; // seconds
   text: string;
@@ -59,26 +61,23 @@ export interface Track {
   album: string;
   duration: number; // seconds
   format: string; // mp3, flac, m4a, wav, ogg, opus
-  fileSize?: number; // bytes, used for duplicate detection ("keep largest")
-  coverArt: string; // data URI or object URL
+  fileSize?: number; // bytes, used for duplicate detection ("keep largest") & incremental scan
+  fileMtimeMs?: number; // last modified timestamp for incremental background rescans
+  coverArt: string; // data URI, asset URL, or 256px cached thumbnail URI
+  /** Optional 256px disk-cached thumbnail path/URL for lists & grids (Tauri 2) */
+  thumbArtPath?: string;
+  /** Optional ~1024px disk-cached cover path/URL loaded on demand for Now Playing (Tauri 2) */
+  fullArtPath?: string;
   accentColor: string; // hex derived from album art or curated palette
   year?: number;
   genre?: string;
-  isSample?: boolean;
-  /** Optional chord frequencies for offline Web Audio synthesis of sample tracks */
-  synthProfile?: {
-    bpm: number;
-    rootHz: number;
-    chords: number[][];
-    mood: 'warm' | 'dream' | 'night' | 'bright' | 'folk';
-  };
-  /** Object URL for local files during the current browser session */
+  /** Object URL or Tauri asset URL for local files */
   audioUrl?: string;
   /** Key used to match lyrics file */
   lrcFileName?: string;
-  /** Raw LRC text loaded from sample data or lyrics folder */
+  /** Raw LRC text loaded from lyrics folder or manual override */
   rawLrc?: string;
-  /** Indicates whether the track has an active audio source available */
+  /** Indicates whether the track needs its local folder/file reattached */
   needsReattach?: boolean;
   /** Added timestamp */
   addedAt: number;
@@ -115,6 +114,7 @@ export interface Playlist {
 
 export interface FolderStatus {
   name: string | null;
+  path?: string | null;
   lastScannedAt: number | null;
   count: number;
   matchedCount?: number;
@@ -122,6 +122,7 @@ export interface FolderStatus {
   scanProgress: string | null;
   error: string | null;
   isEmpty: boolean;
+  availability?: FolderAvailability;
 }
 
 export interface AppSettings {
@@ -148,8 +149,10 @@ export interface PersistedState {
   favouriteIds: string[];
   recentIds: string[];
   musicFolderName: string | null;
+  musicFolderPath?: string | null;
   musicFolderLastScanned: number | null;
   lyricsFolderName: string | null;
+  lyricsFolderPath?: string | null;
   lyricsFolderLastScanned: number | null;
   lyricsFileCount: number;
   lyricsMatchedCount: number;
